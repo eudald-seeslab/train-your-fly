@@ -157,6 +157,10 @@ class PopulationConnectome(nn.Module):
         state: Optional[torch.Tensor] = None,
         memory: float = 0.0,
         memory_match: str = "input",
+        neuron_scale: Optional[torch.Tensor] = None,
+        scale_rate: float = 0.0,
+        scale_floor: float = 0.1,
+        on_input: Optional[Callable[[int, torch.Tensor], None]] = None,
     ) -> torch.Tensor:
         """Propagate ``x`` (``[num_nodes, B]``, the receptor activations of ``B``
         brains) through ``num_passes`` passes and return the final state.
@@ -182,6 +186,21 @@ class PopulationConnectome(nn.Module):
         lies along the modes the synapses amplify, so a small share at the door is a
         large one a pass later; matched there, ``memory`` is the share of the past in
         the mixture where the mixing happens.
+
+        ``neuron_normalization = "per_neuron"`` divides each neuron's summed input by
+        ``normalization_scale`` times its own typical input, ``neuron_scale``
+        (``[num_nodes, 1]``, one scale for every brain, or ``[num_nodes, B]``, each
+        brain its own), plus a floor of ``scale_floor`` times the mean scale so that
+        a neuron that hardly ever receives anything is not amplified without bound.
+        The gain is then a property of the neuron and not of the brain as a whole:
+        a hub with ten thousand synapses and a neuron with ten come out in the same
+        range. With ``scale_rate > 0`` the scale is a running mean of the neuron's own
+        input, updated in place after every pass (``scale <- scale + rate * (|input| -
+        scale)``; ``neuron_scale`` must then be ``[num_nodes, B]``): a neuron that has
+        received much lately is divided by more, which is adaptation, and at a rate
+        of 1 a refractoriness of one pass. ``on_input(k, input)`` is called with the
+        summed input of pass ``k`` before any normalisation, for whoever calibrates
+        the scales.
         """
         if memory_match not in ("input", "first_pass"):
             raise ValueError(f"unknown memory_match {memory_match!r}")
@@ -201,7 +220,20 @@ class PopulationConnectome(nn.Module):
                 x = torch.mm(self.weight, x)
             if post_gain is not None:
                 x = x * post_gain
-            if self.lambda_func is not None:
+            if on_input is not None:
+                on_input(k, x)
+            if self.lambda_func is not None and self.neuron_normalization == "per_neuron":
+                if neuron_scale is None:
+                    raise ValueError("per_neuron normalisation needs neuron_scale")
+                raw = x
+                floor = scale_floor * neuron_scale.mean(dim=0, keepdim=True)
+                x = x / (self.normalization_scale * (neuron_scale + floor))
+                if scale_rate > 0.0:
+                    neuron_scale.add_(raw.abs() - neuron_scale, alpha=scale_rate)
+                if self.threshold is not None:
+                    x = x - self.threshold.view(-1, 1)
+                x = self.lambda_func(x)
+            elif self.lambda_func is not None:
                 # `Connectome.update`, whose samples are rows; here they are columns.
                 x = x.t()
                 if self.neuron_normalization == "min_max":

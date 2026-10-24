@@ -217,3 +217,39 @@ def test_memory_matched_after_the_first_pass():
     got = population(x, state=state, memory=0.5, memory_match="first_pass")
     assert torch.allclose(got, expected, rtol=1e-3, atol=1e-4)
     assert torch.equal(population(x, state=state, memory=0.0, memory_match="first_pass"), population(x))
+
+
+def _per_neuron_population(passes: int = 2) -> PopulationConnectome:
+    gb = _builder(signed=True)
+    config = _config(activate_neurons=True, neuron_normalization="per_neuron", lambda_func=torch.tanh,
+                     NUM_CONNECTOME_PASSES=passes)
+    return PopulationConnectome.from_graph_builder(gb, config)
+
+
+def test_per_neuron_normalisation_divides_each_neuron_by_its_own_scale():
+    population = _per_neuron_population()
+    W = population.weight.to_dense()
+    x = torch.rand(NUM_NODES, BATCH)
+    scale = torch.rand(NUM_NODES, 1) + 0.1
+    floor = 0.1 * scale.mean()
+    h = x
+    for _ in range(2):
+        h = torch.tanh((W @ h) / (3.0 * (scale + floor)))
+    assert torch.allclose(population(x, neuron_scale=scale), h, rtol=1e-4, atol=1e-5)
+    with pytest.raises(ValueError):
+        population(x)
+
+
+def test_per_neuron_scale_adapts_in_place_and_reports_the_raw_input():
+    population = _per_neuron_population(passes=1)
+    W = population.weight.to_dense()
+    x = torch.rand(NUM_NODES, BATCH)
+    scale = torch.ones(NUM_NODES, BATCH)
+    seen = []
+    out = population(x, neuron_scale=scale, scale_rate=1.0, on_input=lambda k, raw: seen.append(raw.clone()))
+    # The raw input of the first pass is W x, and at a rate of 1 the scale becomes it.
+    assert torch.allclose(seen[0], W @ x, rtol=1e-4, atol=1e-5)
+    assert torch.allclose(scale, (W @ x).abs(), rtol=1e-4, atol=1e-5)
+    # The output was computed with the scale before the update.
+    expected = torch.tanh((W @ x) / (3.0 * (1.0 + 0.1)))
+    assert torch.allclose(out, expected, rtol=1e-4, atol=1e-5)
