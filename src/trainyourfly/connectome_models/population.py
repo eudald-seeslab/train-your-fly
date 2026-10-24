@@ -21,8 +21,10 @@ class PopulationConnectome(nn.Module):
     The arithmetic is that of :class:`Connectome`, pass by pass: the same edge
     weights (synapse counts times the squashed gains, when the edges were
     trained), the same normalisation and thresholds (when the neurons were).
-    Neurons keep no state between calls. ``tests/test_population_connectome.py``
-    checks the two against each other in every training regime.
+    Neurons keep no state between calls unless the caller hands the
+    previous output back (``forward(..., state=, memory=)``).
+    ``tests/test_population_connectome.py`` checks the two against each other in
+    every training regime.
 
     Parameters
     ----------
@@ -126,6 +128,24 @@ class PopulationConnectome(nn.Module):
             threshold=threshold,
         )
 
+    @staticmethod
+    def remember(x: torch.Tensor, state: torch.Tensor, memory: float) -> torch.Tensor:
+        """Where a tick starts when the brain keeps its state: ``x`` plus the previous
+        output, the latter scaled so that it enters with ``memory`` times the mass
+        of the stimulus.
+
+        The mass of the stimulus is the mean absolute receptor activation over the
+        whole population (one number, so a brain in the dark keeps its memory), and
+        each brain's state is divided by its own mean absolute value: whatever the
+        scales of the receptors and of the activation function, ``memory = 1`` puts
+        the present and the past on an equal footing at the door, and the
+        normalisation of the first pass then sees only their proportions. A brain
+        whose state is all zeros (a new one) starts from ``x`` alone.
+        """
+        m_x = x.abs().mean()
+        m_state = state.abs().mean(dim=0, keepdim=True).clamp_min(1e-30)
+        return x + state * (memory * m_x / m_state)
+
     @torch.no_grad()
     def forward(
         self,
@@ -133,6 +153,9 @@ class PopulationConnectome(nn.Module):
         pre_gain: Optional[torch.Tensor] = None,
         post_gain: Optional[torch.Tensor] = None,
         on_pass: Optional[Callable[[int, torch.Tensor], None]] = None,
+        *,
+        state: Optional[torch.Tensor] = None,
+        memory: float = 0.0,
     ) -> torch.Tensor:
         """Propagate ``x`` (``[num_nodes, B]``, the receptor activations of ``B``
         brains) through ``num_passes`` passes and return the final state.
@@ -142,7 +165,16 @@ class PopulationConnectome(nn.Module):
         ``pre_gain`` and its summed input by its ``post_gain``. ``on_pass(k,
         state)`` is called with the state after each pass ``k`` (from 1), for
         whoever wants to watch the activity spread.
+
+        ``state`` (``[num_nodes, B]``, what this returned for the previous
+        stimulus) and ``memory`` keep activity from one call to the next: the
+        passes start from :meth:`remember` ``(x, state, memory)`` instead of
+        ``x``. Without a state, or with ``memory = 0`` (the default), this is the
+        stateless forward pass of :class:`Connectome`, in which the output only
+        holds paths of exactly ``num_passes`` synapses from the receptors.
         """
+        if state is not None and memory > 0.0:
+            x = self.remember(x, state, memory)
         for k in range(1, self.num_passes + 1):
             if pre_gain is not None:
                 x = x * pre_gain

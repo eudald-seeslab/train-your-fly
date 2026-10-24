@@ -155,3 +155,50 @@ def test_population_needs_csr_and_an_activation_for_thresholds():
         PopulationConnectome(W.to_dense(), 3)
     with pytest.raises(ValueError, match="activation"):
         PopulationConnectome(W, 3, threshold=torch.zeros(NUM_NODES))
+
+
+def _normalised_population(passes: int = 3) -> PopulationConnectome:
+    gb = _builder(signed=True)
+    config = _config(activate_neurons=True, neuron_normalization="mean", lambda_func=torch.tanh,
+                     NUM_CONNECTOME_PASSES=passes)
+    return PopulationConnectome.from_graph_builder(gb, config)
+
+
+def test_without_memory_the_state_is_ignored():
+    population = _normalised_population()
+    x, state = torch.rand(NUM_NODES, BATCH), torch.rand(NUM_NODES, BATCH)
+    assert torch.equal(population(x, state=state, memory=0.0), population(x))
+    assert torch.equal(population(x, state=None, memory=1.0), population(x))
+
+
+def test_memory_mixes_the_state_in_by_mass():
+    population = _normalised_population()
+    x, state = torch.rand(NUM_NODES, BATCH), torch.randn(NUM_NODES, BATCH) * 50.0
+    # The state enters with `memory` times the mass of the stimulus, whatever its own scale.
+    mixed = x + state * (0.5 * x.abs().mean() / state.abs().mean(dim=0, keepdim=True))
+    assert torch.allclose(population(x, state=state, memory=0.5), population(mixed), rtol=1e-5, atol=1e-6)
+    assert torch.allclose(population(x, state=state * 1000.0, memory=0.5), population(mixed), rtol=1e-4, atol=1e-5)
+    # Gains apply to the carried state as they do to the stimulus.
+    pre, post = torch.rand(NUM_NODES, BATCH) + 0.5, torch.rand(NUM_NODES, BATCH) + 0.5
+    assert torch.allclose(population(x, pre_gain=pre, post_gain=post, state=state, memory=0.5),
+                          population(mixed, pre_gain=pre, post_gain=post), rtol=1e-5, atol=1e-6)
+
+
+def test_a_new_brain_starts_from_the_stimulus_alone():
+    population = _normalised_population()
+    x, state = torch.rand(NUM_NODES, BATCH), torch.randn(NUM_NODES, BATCH)
+    state[:, 0] = 0.0
+    out = population(x, state=state, memory=1.0)
+    assert torch.allclose(out[:, 0], population(x)[:, 0])
+    assert not torch.allclose(out[:, 1], population(x)[:, 1])
+
+
+def test_memory_carries_across_calls_and_fades_without_it():
+    population = _normalised_population()
+    first, second = torch.rand(NUM_NODES, BATCH), torch.rand(NUM_NODES, BATCH)
+    stateless = population(second)
+    carried = population(second, state=population(first), memory=1.0)
+    assert not torch.allclose(carried, stateless, atol=1e-3)
+    # Less memory, less of the past in the present.
+    gap = lambda memory: (population(second, state=population(first), memory=memory) - stateless).abs().mean()
+    assert gap(0.1) < gap(1.0) < gap(10.0)
