@@ -156,6 +156,7 @@ class PopulationConnectome(nn.Module):
         *,
         state: Optional[torch.Tensor] = None,
         memory: float = 0.0,
+        memory_match: str = "input",
     ) -> torch.Tensor:
         """Propagate ``x`` (``[num_nodes, B]``, the receptor activations of ``B``
         brains) through ``num_passes`` passes and return the final state.
@@ -172,13 +173,32 @@ class PopulationConnectome(nn.Module):
         ``x``. Without a state, or with ``memory = 0`` (the default), this is the
         stateless forward pass of :class:`Connectome`, in which the output only
         holds paths of exactly ``num_passes`` synapses from the receptors.
+
+        ``memory_match`` says where the ratio ``memory`` holds. ``"input"``: at the
+        door, by the mass of the receptor activations against the state's. ``"first_pass"``:
+        after the first pass through the synapses, by the mass of ``W x`` against that
+        of ``W state``, each brain its own: what the carried state becomes after one
+        pass is far larger than what the receptors become, since the state already
+        lies along the modes the synapses amplify, so a small share at the door is a
+        large one a pass later; matched there, ``memory`` is the share of the past in
+        the mixture where the mixing happens.
         """
-        if state is not None and memory > 0.0:
+        if memory_match not in ("input", "first_pass"):
+            raise ValueError(f"unknown memory_match {memory_match!r}")
+        carrying = state is not None and memory > 0.0
+        if carrying and memory_match == "input":
             x = self.remember(x, state, memory)
         for k in range(1, self.num_passes + 1):
-            if pre_gain is not None:
-                x = x * pre_gain
-            x = torch.mm(self.weight, x)
+            if k == 1 and carrying and memory_match == "first_pass":
+                fresh = x if pre_gain is None else x * pre_gain
+                past = state if pre_gain is None else state * pre_gain
+                fresh, past = torch.mm(self.weight, fresh), torch.mm(self.weight, past)
+                share = memory * fresh.abs().mean() / past.abs().mean(dim=0, keepdim=True).clamp_min(1e-30)
+                x = fresh + past * share
+            else:
+                if pre_gain is not None:
+                    x = x * pre_gain
+                x = torch.mm(self.weight, x)
             if post_gain is not None:
                 x = x * post_gain
             if self.lambda_func is not None:

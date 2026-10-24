@@ -202,3 +202,18 @@ def test_memory_carries_across_calls_and_fades_without_it():
     # Less memory, less of the past in the present.
     gap = lambda memory: (population(second, state=population(first), memory=memory) - stateless).abs().mean()
     assert gap(0.1) < gap(1.0) < gap(10.0)
+
+
+def test_memory_matched_after_the_first_pass():
+    population = _normalised_population()
+    W = population.weight.to_dense()
+    x, state = torch.rand(NUM_NODES, BATCH), torch.randn(NUM_NODES, BATCH)
+    # The first pass is W x plus W state scaled to `memory` times its mass, brain by brain;
+    # a population that starts the passes from that mixture gives the same output.
+    fresh, past = W @ x, W @ state
+    share = 0.5 * fresh.abs().mean() / past.abs().mean(dim=0, keepdim=True)
+    mixed_first_pass = fresh + past * share
+    expected = population(torch.linalg.solve(W, mixed_first_pass))  # the x that W maps to that mixture
+    got = population(x, state=state, memory=0.5, memory_match="first_pass")
+    assert torch.allclose(got, expected, rtol=1e-3, atol=1e-4)
+    assert torch.equal(population(x, state=state, memory=0.0, memory_match="first_pass"), population(x))
