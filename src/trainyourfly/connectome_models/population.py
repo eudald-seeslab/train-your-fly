@@ -338,3 +338,46 @@ class PopulationConnectome(nn.Module):
             if on_pass is not None:
                 on_pass(k, fired)
         return rate / self.num_passes
+
+    @torch.no_grad()
+    def leaky(
+        self,
+        x: torch.Tensor,
+        h: torch.Tensor,
+        *,
+        neuron_scale: torch.Tensor,
+        pre_gain: Optional[torch.Tensor] = None,
+        post_gain: Optional[torch.Tensor] = None,
+        alpha: float = 0.5,
+        gain: float = 1.0,
+        scale_rate: float = 0.0,
+        scale_floor: float = 0.1,
+        on_pass: Optional[Callable[[int, torch.Tensor], None]] = None,
+        on_input: Optional[Callable[[int, torch.Tensor], None]] = None,
+    ) -> torch.Tensor:
+        """The rate equation ``tau dh/dt = -h + f(W h + x)`` in ``num_passes`` Euler steps,
+        for brains that live in time: at every step each neuron keeps ``1 - alpha`` of
+        its activity and moves ``alpha`` of the way to the activation of its input,
+        which is what its presynaptic neurons send (times ``gain``) plus the receptor
+        drive ``x``, re-injected at every step; the input is divided by
+        ``normalization_scale`` times the neuron's own typical input (``neuron_scale``
+        plus ``scale_floor`` times the mean scale) before the activation. ``h`` is
+        updated in place and returned; the next call goes on from it. ``scale_rate``,
+        ``on_pass`` and ``on_input`` are as in :meth:`spike`.
+        """
+        div = self.normalization_scale * (neuron_scale + scale_floor * neuron_scale.mean(dim=0, keepdim=True))
+        for k in range(1, self.num_passes + 1):
+            out = h if pre_gain is None else h * pre_gain
+            current = torch.mm(self.weight, out)
+            if post_gain is not None:
+                current = current * post_gain
+            current = current * gain + x
+            if on_input is not None:
+                on_input(k, current)
+            h.mul_(1.0 - alpha).add_(self.lambda_func(current / div), alpha=alpha)
+            if scale_rate > 0.0:
+                neuron_scale.add_(current.abs() - neuron_scale, alpha=scale_rate)
+                div = self.normalization_scale * (neuron_scale + scale_floor * neuron_scale.mean(dim=0, keepdim=True))
+            if on_pass is not None:
+                on_pass(k, h)
+        return h

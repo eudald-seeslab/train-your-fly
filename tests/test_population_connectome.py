@@ -322,3 +322,17 @@ def test_each_neuron_sets_its_own_threshold_to_fire_at_the_target_rate():
     driven = x.mean(1) > 0.5
     assert abs(float(rate[driven].mean()) - 0.1) < 0.05
     assert theta.min() >= 0.01
+
+
+def test_leaky_is_the_euler_rate_equation_with_the_input_at_every_step():
+    population = _normalised_population(passes=2)
+    W = population.weight.to_dense()
+    x = torch.rand(NUM_NODES, BATCH)
+    scale = torch.rand(NUM_NODES, 1) + 0.5
+    div = 3.0 * (scale + 0.1 * scale.mean())
+    h0 = torch.rand(NUM_NODES, BATCH) - 0.5
+    h = population.leaky(x, h0.clone(), neuron_scale=scale, alpha=0.3, gain=0.5)
+    e = h0
+    for _ in range(2):
+        e = 0.7 * e + 0.3 * torch.tanh((0.5 * (W @ e) + x) / div)
+    assert torch.allclose(h, e, atol=1e-5)
