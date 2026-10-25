@@ -309,3 +309,16 @@ def test_noisy_spikes_fire_with_the_sigmoid_of_the_distance_to_threshold():
                     generator=torch.Generator().manual_seed(0))
     # v stays at 1 (no input), the threshold is 1: they fire half the time
     assert abs(float(rate.mean()) - 0.5) < 0.02
+
+
+def test_each_neuron_sets_its_own_threshold_to_fire_at_the_target_rate():
+    population = _spiking_population(passes=10)
+    x = torch.rand(NUM_NODES, BATCH) * 3
+    scale = torch.ones(NUM_NODES, 1)
+    v, s = torch.zeros(NUM_NODES, BATCH), torch.zeros(NUM_NODES, BATCH)
+    theta = torch.ones(NUM_NODES, BATCH)
+    for _ in range(300):
+        rate = population.spike(x, v, s, neuron_scale=scale, threshold=theta, target_rate=0.1, threshold_rate=0.2)
+    driven = x.mean(1) > 0.5
+    assert abs(float(rate[driven].mean()) - 0.1) < 0.05
+    assert theta.min() >= 0.01

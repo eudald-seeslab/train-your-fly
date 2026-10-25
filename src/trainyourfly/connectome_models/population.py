@@ -260,8 +260,12 @@ class PopulationConnectome(nn.Module):
         pre_gain: Optional[torch.Tensor] = None,
         post_gain: Optional[torch.Tensor] = None,
         leak: float = 0.5,
-        threshold: float = 1.0,
+        threshold: "float | torch.Tensor" = 1.0,
         gain: float = 1.0,
+        target_rate: float = 0.0,
+        threshold_rate: float = 0.0,
+        threshold_floor: float = 0.01,
+        inputs: Optional[torch.Tensor] = None,
         scale_rate: float = 0.0,
         scale_floor: float = 0.1,
         noise: float = 0.0,
@@ -288,7 +292,16 @@ class PopulationConnectome(nn.Module):
         (``neuron_scale`` must then be ``[num_nodes, B]``). With ``noise > 0`` firing is
         stochastic: a neuron fires with probability ``sigmoid((v - threshold) / noise)``
         (drawn with ``generator``), so one near its threshold fires now and then, as
-        channel noise makes real neurons do; ``0`` is the hard threshold. ``on_pass(k, spikes)`` and
+        channel noise makes real neurons do; ``0`` is the hard threshold. ``threshold``
+        may be a tensor (``[num_nodes, 1]`` or ``[num_nodes, B]``), one per neuron; with
+        ``threshold_rate > 0`` (it must then be ``[num_nodes, B]``) every neuron sets its
+        own, in place, so that it fires at ``target_rate`` of the steps. ``inputs``
+        (bool ``[num_nodes]``) marks the neurons the stimulus drives directly (receptors,
+        and the neurons told an internal state): these are transducers, and fire with
+        probability ``1 - exp(-x)`` of their drive at every step, whatever their synapses
+        and thresholds say. After each step
+        ``threshold *= exp(threshold_rate * (fired - target_rate))``, kept above
+        ``threshold_floor`` (intrinsic plasticity). ``on_pass(k, spikes)`` and
         ``on_input(k, input)`` see every step.
         """
         div = neuron_scale + scale_floor * neuron_scale.mean(dim=0, keepdim=True)
@@ -307,9 +320,18 @@ class PopulationConnectome(nn.Module):
                 fired = (torch.rand(v.shape, generator=generator, device=v.device, dtype=v.dtype) < p).to(v.dtype)
             else:
                 fired = (v > threshold).to(v.dtype)
+            if inputs is not None:
+                p_in = 1.0 - torch.exp(-x.clamp(min=0.0))
+                drawn = (torch.rand(v.shape, generator=generator, device=v.device, dtype=v.dtype) < p_in).to(v.dtype)
+                fired = torch.where(inputs.view(-1, 1), drawn, fired)
             v.mul_(1.0 - fired)
             s.copy_(fired)
             rate.add_(fired)
+            if threshold_rate > 0.0:
+                change = torch.exp(threshold_rate * (fired - target_rate))
+                if inputs is not None:
+                    change = torch.where(inputs.view(-1, 1), torch.ones_like(change), change)
+                threshold.mul_(change).clamp_(min=threshold_floor)
             if scale_rate > 0.0:
                 neuron_scale.add_(current.abs() - neuron_scale, alpha=scale_rate)
                 div = neuron_scale + scale_floor * neuron_scale.mean(dim=0, keepdim=True)
