@@ -248,3 +248,62 @@ class PopulationConnectome(nn.Module):
             if on_pass is not None:
                 on_pass(k, x)
         return x
+
+    @torch.no_grad()
+    def spike(
+        self,
+        x: torch.Tensor,
+        v: torch.Tensor,
+        s: torch.Tensor,
+        *,
+        neuron_scale: torch.Tensor,
+        pre_gain: Optional[torch.Tensor] = None,
+        post_gain: Optional[torch.Tensor] = None,
+        leak: float = 0.5,
+        threshold: float = 1.0,
+        gain: float = 1.0,
+        scale_rate: float = 0.0,
+        scale_floor: float = 0.1,
+        on_pass: Optional[Callable[[int, torch.Tensor], None]] = None,
+        on_input: Optional[Callable[[int, torch.Tensor], None]] = None,
+    ) -> torch.Tensor:
+        """Neurons that fire or do not, for brains that live in time: ``num_passes``
+        steps of a network of threshold units with reset, the receptors driving it at
+        every step. Returns each neuron's rate over the steps, ``[num_nodes, B]`` in
+        ``[0, 1]``, and updates ``v`` and ``s`` in place, so that the next call goes on
+        from where this one left off.
+
+        One step, the same for every neuron: its input is what its presynaptic
+        neurons sent at the step before (``s``, 0 or 1, times the signed synapse
+        counts, times ``gain``) plus the receptor drive ``x``; the input is divided by
+        the neuron's own typical input (``neuron_scale`` plus ``scale_floor`` times
+        the mean scale, as in the ``per_neuron`` normalisation of :meth:`forward`) and
+        added to its potential ``v``, which keeps ``leak`` of what it held; a neuron
+        whose potential exceeds ``threshold`` fires (``s = 1``) and its potential
+        goes back to zero. ``pre_gain`` multiplies what a neuron sends and
+        ``post_gain`` what it receives, as in :meth:`forward`. With ``scale_rate > 0``
+        the scales are running means of each neuron's own |input|, updated in place
+        (``neuron_scale`` must then be ``[num_nodes, B]``). ``on_pass(k, spikes)`` and
+        ``on_input(k, input)`` see every step.
+        """
+        div = neuron_scale + scale_floor * neuron_scale.mean(dim=0, keepdim=True)
+        rate = torch.zeros_like(v)
+        for k in range(1, self.num_passes + 1):
+            out = s if pre_gain is None else s * pre_gain
+            current = torch.mm(self.weight, out)
+            if post_gain is not None:
+                current = current * post_gain
+            current = current * gain + x
+            if on_input is not None:
+                on_input(k, current)
+            v.mul_(leak).add_(current / div)
+            fired = (v > threshold).to(v.dtype)
+            v.mul_(1.0 - fired)
+            s.copy_(fired)
+            rate.add_(fired)
+            if scale_rate > 0.0:
+                neuron_scale.add_(current.abs() - neuron_scale, alpha=scale_rate)
+                div = neuron_scale + scale_floor * neuron_scale.mean(dim=0, keepdim=True)
+            if on_pass is not None:
+                on_pass(k, fired)
+        return rate / self.num_passes

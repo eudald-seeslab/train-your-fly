@@ -253,3 +253,45 @@ def test_per_neuron_scale_adapts_in_place_and_reports_the_raw_input():
     # The output was computed with the scale before the update.
     expected = torch.tanh((W @ x) / (3.0 * (1.0 + 0.1)))
     assert torch.allclose(out, expected, rtol=1e-4, atol=1e-5)
+
+
+def _spiking_population(passes: int = 3) -> PopulationConnectome:
+    gb = _builder(signed=True)
+    return PopulationConnectome.from_graph_builder(gb, _config(NUM_CONNECTOME_PASSES=passes))
+
+
+def test_spike_is_a_threshold_unit_with_reset_driven_at_every_step():
+    population = _spiking_population(passes=2)
+    W = population.weight.to_dense()
+    x = torch.rand(NUM_NODES, BATCH)
+    scale = torch.rand(NUM_NODES, 1) + 0.5
+    div = scale + 0.1 * scale.mean()
+    v0 = torch.rand(NUM_NODES, BATCH)
+    s0 = (torch.rand(NUM_NODES, BATCH) > 0.5).float()
+    v, s = v0.clone(), s0.clone()
+    rate = population.spike(x, v, s, neuron_scale=scale, leak=0.5, threshold=1.0, gain=2.0)
+    ev, es, fired_sum = v0.clone(), s0.clone(), torch.zeros(NUM_NODES, BATCH)
+    for _ in range(2):
+        ev = 0.5 * ev + (2.0 * (W @ es) + x) / div
+        es = (ev > 1.0).float()
+        ev = ev * (1 - es)
+        fired_sum += es
+    assert torch.allclose(v, ev, atol=1e-5) and torch.equal(s, es)
+    assert torch.allclose(rate, fired_sum / 2)
+    assert set(rate.unique().tolist()) <= {0.0, 0.5, 1.0}
+
+
+def test_spike_goes_on_from_where_it_left_off():
+    population = _spiking_population(passes=3)
+    six = _spiking_population(passes=6)
+    x = torch.rand(NUM_NODES, BATCH) * 2
+    scale = torch.ones(NUM_NODES, 1)
+    v, s = torch.zeros(NUM_NODES, BATCH), torch.zeros(NUM_NODES, BATCH)
+    a = population.spike(x, v, s, neuron_scale=scale)
+    b = population.spike(x, v, s, neuron_scale=scale)
+    v6, s6 = torch.zeros(NUM_NODES, BATCH), torch.zeros(NUM_NODES, BATCH)
+    both = six.spike(x, v6, s6, neuron_scale=scale)
+    assert torch.allclose((a + b) / 2, both) and torch.equal(v, v6) and torch.equal(s, s6)
+    # A silent brain with no drive stays silent.
+    vz, sz = torch.zeros(NUM_NODES, BATCH), torch.zeros(NUM_NODES, BATCH)
+    assert torch.all(population.spike(torch.zeros(NUM_NODES, BATCH), vz, sz, neuron_scale=scale) == 0)
