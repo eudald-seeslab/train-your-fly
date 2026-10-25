@@ -146,6 +146,17 @@ class PopulationConnectome(nn.Module):
         m_state = state.abs().mean(dim=0, keepdim=True).clamp_min(1e-30)
         return x + state * (memory * m_x / m_state)
 
+    def synapses(
+        self, x: torch.Tensor, plastic: Optional[tuple[torch.Tensor, torch.Tensor, torch.Tensor]] = None
+    ) -> torch.Tensor:
+        """``W x``, plus, for ``plastic = (post, pre, delta)``, each brain's own change
+        ``delta`` (``[E, B]``) of the weights of the edges ``pre -> post``."""
+        y = torch.mm(self.weight, x)
+        if plastic is not None:
+            post, pre, delta = plastic
+            y.index_add_(0, post, delta * x.index_select(0, pre))
+        return y
+
     @torch.no_grad()
     def forward(
         self,
@@ -161,6 +172,7 @@ class PopulationConnectome(nn.Module):
         scale_rate: float = 0.0,
         scale_floor: float = 0.1,
         on_input: Optional[Callable[[int, torch.Tensor], None]] = None,
+        plastic: Optional[tuple[torch.Tensor, torch.Tensor, torch.Tensor]] = None,
     ) -> torch.Tensor:
         """Propagate ``x`` (``[num_nodes, B]``, the receptor activations of ``B``
         brains) through ``num_passes`` passes and return the final state.
@@ -201,6 +213,11 @@ class PopulationConnectome(nn.Module):
         of 1 a refractoriness of one pass. ``on_input(k, input)`` is called with the
         summed input of pass ``k`` before any normalisation, for whoever calibrates
         the scales.
+
+        ``plastic = (post, pre, delta)`` makes some synapses differ between the brains:
+        ``post`` and ``pre`` (``[E]``) are the neurons of ``E`` edges and ``delta``
+        (``[E, B]``) what each brain adds to the weight of each, so that every pass is
+        ``W x`` plus ``delta * x[pre]`` summed onto ``post`` (see :meth:`synapses`).
         """
         if memory_match not in ("input", "first_pass"):
             raise ValueError(f"unknown memory_match {memory_match!r}")
@@ -211,13 +228,13 @@ class PopulationConnectome(nn.Module):
             if k == 1 and carrying and memory_match == "first_pass":
                 fresh = x if pre_gain is None else x * pre_gain
                 past = state if pre_gain is None else state * pre_gain
-                fresh, past = torch.mm(self.weight, fresh), torch.mm(self.weight, past)
+                fresh, past = self.synapses(fresh, plastic), self.synapses(past, plastic)
                 share = memory * fresh.abs().mean() / past.abs().mean(dim=0, keepdim=True).clamp_min(1e-30)
                 x = fresh + past * share
             else:
                 if pre_gain is not None:
                     x = x * pre_gain
-                x = torch.mm(self.weight, x)
+                x = self.synapses(x, plastic)
             if post_gain is not None:
                 x = x * post_gain
             if on_input is not None:

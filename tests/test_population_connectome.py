@@ -255,6 +255,24 @@ def test_per_neuron_scale_adapts_in_place_and_reports_the_raw_input():
     assert torch.allclose(out, expected, rtol=1e-4, atol=1e-5)
 
 
+def test_plastic_edges_are_each_brain_its_own_weights():
+    population = _per_neuron_population()
+    W = population.weight.to_dense()
+    post, pre = torch.nonzero(W, as_tuple=True)
+    post, pre = post[:5], pre[:5]
+    delta = torch.randn(5, BATCH)
+    x = torch.rand(NUM_NODES, BATCH)
+    scale = torch.rand(NUM_NODES, 1) + 0.1
+    out = population(x, neuron_scale=scale, plastic=(post, pre, delta))
+    for b in range(BATCH):
+        Wb = W.clone()
+        Wb[post, pre] += delta[:, b]
+        h = x[:, b:b + 1]
+        for _ in range(2):
+            h = torch.tanh((Wb @ h) / (3.0 * (scale + 0.1 * scale.mean())))
+        assert torch.allclose(out[:, b:b + 1], h, rtol=1e-4, atol=1e-5)
+
+
 def _spiking_population(passes: int = 3) -> PopulationConnectome:
     gb = _builder(signed=True)
     return PopulationConnectome.from_graph_builder(gb, _config(NUM_CONNECTOME_PASSES=passes))
