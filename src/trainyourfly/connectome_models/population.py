@@ -264,6 +264,8 @@ class PopulationConnectome(nn.Module):
         gain: float = 1.0,
         scale_rate: float = 0.0,
         scale_floor: float = 0.1,
+        noise: float = 0.0,
+        generator: Optional[torch.Generator] = None,
         on_pass: Optional[Callable[[int, torch.Tensor], None]] = None,
         on_input: Optional[Callable[[int, torch.Tensor], None]] = None,
     ) -> torch.Tensor:
@@ -283,7 +285,10 @@ class PopulationConnectome(nn.Module):
         goes back to zero. ``pre_gain`` multiplies what a neuron sends and
         ``post_gain`` what it receives, as in :meth:`forward`. With ``scale_rate > 0``
         the scales are running means of each neuron's own |input|, updated in place
-        (``neuron_scale`` must then be ``[num_nodes, B]``). ``on_pass(k, spikes)`` and
+        (``neuron_scale`` must then be ``[num_nodes, B]``). With ``noise > 0`` firing is
+        stochastic: a neuron fires with probability ``sigmoid((v - threshold) / noise)``
+        (drawn with ``generator``), so one near its threshold fires now and then, as
+        channel noise makes real neurons do; ``0`` is the hard threshold. ``on_pass(k, spikes)`` and
         ``on_input(k, input)`` see every step.
         """
         div = neuron_scale + scale_floor * neuron_scale.mean(dim=0, keepdim=True)
@@ -297,7 +302,11 @@ class PopulationConnectome(nn.Module):
             if on_input is not None:
                 on_input(k, current)
             v.mul_(leak).add_(current / div)
-            fired = (v > threshold).to(v.dtype)
+            if noise > 0.0:
+                p = torch.sigmoid((v - threshold) / noise)
+                fired = (torch.rand(v.shape, generator=generator, device=v.device, dtype=v.dtype) < p).to(v.dtype)
+            else:
+                fired = (v > threshold).to(v.dtype)
             v.mul_(1.0 - fired)
             s.copy_(fired)
             rate.add_(fired)

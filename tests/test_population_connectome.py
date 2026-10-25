@@ -295,3 +295,17 @@ def test_spike_goes_on_from_where_it_left_off():
     # A silent brain with no drive stays silent.
     vz, sz = torch.zeros(NUM_NODES, BATCH), torch.zeros(NUM_NODES, BATCH)
     assert torch.all(population.spike(torch.zeros(NUM_NODES, BATCH), vz, sz, neuron_scale=scale) == 0)
+
+
+def test_noisy_spikes_fire_with_the_sigmoid_of_the_distance_to_threshold():
+    population = _spiking_population(passes=1)
+    n = 20000
+    gb = population  # one step on a brain with no synapses that matter: drive alone
+    x = torch.full((NUM_NODES, n), 0.0)
+    v = torch.full((NUM_NODES, n), 1.0)
+    s = torch.zeros(NUM_NODES, n)
+    scale = torch.ones(NUM_NODES, 1)
+    rate = gb.spike(x, v, s, neuron_scale=scale, leak=1.0, threshold=1.0, noise=0.5,
+                    generator=torch.Generator().manual_seed(0))
+    # v stays at 1 (no input), the threshold is 1: they fire half the time
+    assert abs(float(rate.mean()) - 0.5) < 0.02
