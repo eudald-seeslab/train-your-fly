@@ -29,12 +29,19 @@ import torch
 from torch.nn.functional import leaky_relu, relu, tanh, sigmoid
 
 
+def rectified_tanh(x: torch.Tensor) -> torch.Tensor:
+    """``tanh`` of the positive part: a firing rate, silent below zero input and
+    saturating above, never negative (a negative rate times an inhibitory synapse
+    would excite)."""
+    return torch.tanh(torch.relu(x))
+
 # Mapping from string names to activation functions
 ACTIVATION_FUNCTIONS = {
     "leaky_relu": leaky_relu,
     "relu": relu,
     "tanh": tanh,
     "sigmoid": sigmoid,
+    "rectified_tanh": rectified_tanh,
 }
 
 # Mapping from string names to torch dtypes
@@ -137,7 +144,7 @@ class Config:
     """Number of neurons for final decision. None uses all decision neurons."""
     
     activation_function: str = "leaky_relu"
-    """Activation function name: 'leaky_relu', 'relu', 'tanh', 'sigmoid'."""
+    """Activation function name: 'leaky_relu', 'relu', 'tanh', 'sigmoid', 'rectified_tanh'."""
     
     neuron_normalization: str = "min_max"
     """Normalization of the neurons' input at every pass, before the activation
