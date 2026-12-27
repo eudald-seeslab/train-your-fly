@@ -142,6 +142,11 @@ class Config:
     neuron_normalization: str = "min_max"
     """Normalization method: 'min_max' or 'log1p'."""
     
+    fast_linear: bool = False
+    """Train with FastLinearModel: same results as FullGraphModel, much faster.
+    Only for the linear regime (train_neurons = False, neuron_dropout = 0) with
+    voronoi_criteria = 'R7'."""
+    
     # =========================================================================
     # Biological Parameters
     # =========================================================================
@@ -502,6 +507,10 @@ activation_function: "leaky_relu"  # leaky_relu, relu, tanh, sigmoid
 
 # Normalization method for connectome output
 neuron_normalization: "min_max"  # min_max, log1p
+
+# Train an exact, much cheaper equivalent of the model. Only for train_neurons: false,
+# neuron_dropout: 0 and voronoi_criteria: "R7".
+fast_linear: false
 
 
 # -----------------------------------------------------------------------------

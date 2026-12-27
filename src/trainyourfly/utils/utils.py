@@ -86,7 +86,8 @@ def paths_to_labels(paths, classes):
 
 def select_random_images(all_files, batch_size, already_selected):
     """Select a random batch of files, resetting when most have been used."""
-    available = [f for f in all_files if f not in already_selected]
+    used = set(already_selected)
+    available = [f for f in all_files if f not in used]
 
     if len(available) < batch_size:
         available = list(all_files)

@@ -159,6 +159,7 @@ The options that change the model. See the generated `config.yaml` for the full 
 | `batch_size` / `num_epochs` / `base_lr` | `8` / `100` / `0.0003` | Training hyperparameters (AdamW by default) |
 | `NUM_CONNECTOME_PASSES` | `3` | Message-passing steps |
 | `train_edges` / `train_neurons` | `True` / `False` | Learn synaptic gains / neuronal thresholds |
+| `fast_linear` | `False` | Train an exact, much cheaper equivalent of the model. Needs `train_neurons = False`, `neuron_dropout = 0` and `voronoi_criteria = "R7"` |
 | `synaptic_limit` | `True` | Bound the gains with `tanh` (a sigmoid with signed data) |
 | `refined_synaptic_data` | `False` | Use neurotransmitter-signed synapse counts |
 | `randomization_strategy` | `None` | Load `connections_random_<strategy>.csv` instead of the biological graph |

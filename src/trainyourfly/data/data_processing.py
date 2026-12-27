@@ -146,6 +146,19 @@ class DataProcessor:
 
         """
 
+        activation_tensor = self.get_activations(imgs)
+
+        # Reclaim the GPU memory of the bulky image tensors before constructing
+        # the (potentially huge) batched edge index.
+        torch.cuda.empty_cache()
+
+        # Convert activations into a batched PyG graph
+        inputs, labels_t = self.graph_builder.build_batch(activation_tensor, labels)
+
+        return inputs, labels_t
+
+    def get_activations(self, imgs):
+        """Photoreceptor activations ``(N_neurons, B)`` for a batch of images."""
         # Reshape and colour images if needed
         imgs_t = self._image_processor.preprocess(imgs)
         processed_imgs = self._image_processor.process(
@@ -156,19 +169,7 @@ class DataProcessor:
             self.device,
             self.pixel_counts_torch,
         )
-        activation_tensor = self.neuron_mapper.activations_from_voronoi_means(
-            voronoi_means
-        )
-
-        # Delete bulky intermediate tensors to reclaim GPU memory before constructing
-        # the (potentially huge) batched edge index.
-        del imgs_t, processed_imgs, voronoi_means
-        torch.cuda.empty_cache()
-
-        # Convert activations into a batched PyG graph
-        inputs, labels_t = self.graph_builder.build_batch(activation_tensor, labels)
-
-        return inputs, labels_t
+        return self.neuron_mapper.activations_from_voronoi_means(voronoi_means)
 
     def update_voronoi_state(self):
         """Refresh cached tensors after ``voronoi_cells.recreate()``."""
