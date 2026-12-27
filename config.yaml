@@ -89,6 +89,10 @@ activation_function: "leaky_relu"  # leaky_relu, relu, tanh, sigmoid
 # before applying the activation function
 neuron_normalization: "min_max"  # min_max, log1p
 
+# Train an exact, much cheaper equivalent of the model. Only for train_neurons: false,
+# neuron_dropout: 0 and voronoi_criteria: "R7".
+fast_linear: false
+
 
 # -----------------------------------------------------------------------------
 # Biological Parameters

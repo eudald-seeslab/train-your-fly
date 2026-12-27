@@ -131,6 +131,7 @@ def train(
     """
     # Lazy imports of heavy modules
     from trainyourfly.data.data_processing import DataProcessor
+    from trainyourfly.connectome_models.fast_linear import FastLinearModel
     from trainyourfly.connectome_models.graph_models import FullGraphModel
 
     # Reproducibility
@@ -140,6 +141,8 @@ def train(
         random.seed(config.random_seed)
 
     # Initialise tracker
+    if tracker is None:
+        tracker = NullTracker()
     tracker.initialize(config)
 
     # Data
@@ -157,7 +160,8 @@ def train(
     if config.random_seed is not None:
         random_generator.manual_seed(config.random_seed)
 
-    model = FullGraphModel(data_processor, config, random_generator).to(config.DEVICE)
+    model_class = FastLinearModel if config.fast_linear else FullGraphModel
+    model = model_class(data_processor, config, random_generator).to(config.DEVICE)
     n_params = sum(p.numel() for p in model.parameters() if p.requires_grad)
     logger.info("Trainable parameters: %s", f"{n_params:,}")
 
@@ -165,6 +169,8 @@ def train(
         optimizer = torch.optim.AdamW(model.parameters(), lr=config.base_lr)
     if criterion is None:
         criterion = nn.CrossEntropyLoss()
+
+    get_batch = _batch_loader(model, data_processor, config, training_images)
 
     # Iterations per epoch
     iters = len(training_images) // config.batch_size
@@ -187,16 +193,15 @@ def train(
                 training_images, config.batch_size, used
             )
 
-            images, labels = data_processor.get_data_from_paths(batch_paths)
-
             # Log a Voronoi image at the start of each epoch
             if i == 0:
+                images, _ = data_processor.get_data_from_paths(batch_paths[:1])
                 fig, title = data_processor.plot_input_images(
                     images[0], config.voronoi_colour, config.voronoi_width
                 )
                 tracker.log_image(fig, basename(batch_paths[0]), title)
 
-            inputs, labels = data_processor.process_batch(images, labels)
+            inputs, labels = get_batch(batch_paths)
 
             optimizer.zero_grad()
             outputs = model(inputs)
@@ -238,6 +243,29 @@ def train(
     )
 
 
+def _batch_loader(model, data_processor, config, paths):
+    """Return a function that maps a list of image paths to ``(inputs, labels)``.
+
+    In the fast linear regime all the images go through the eye once, here.
+    """
+    if not config.fast_linear:
+        return lambda batch: data_processor.process_batch(
+            *data_processor.get_data_from_paths(batch)
+        )
+
+    from trainyourfly.connectome_models.fast_linear import cache_activations
+
+    logger.info("Computing the photoreceptor activations of %d images...", len(paths))
+    activations, labels = cache_activations(data_processor, paths, model.input_nodes)
+    row = {path: i for i, path in enumerate(paths)}
+
+    def get_batch(batch):
+        rows = torch.tensor([row[path] for path in batch], device=labels.device)
+        return activations[rows], labels[rows]
+
+    return get_batch
+
+
 def evaluate(
     result: TrainResult,
     *,
@@ -275,14 +303,14 @@ def evaluate(
     total = 0
     used: List[str] = []
     iters = len(test_images) // config.batch_size
+    get_batch = _batch_loader(model, data_processor, config, test_images)
 
     with torch.no_grad():
         for _ in tqdm(range(iters), desc="Evaluating"):
             batch_paths, used = select_random_images(
                 test_images, config.batch_size, used
             )
-            images, labels = data_processor.get_data_from_paths(batch_paths)
-            inputs, labels = data_processor.process_batch(images, labels)
+            inputs, labels = get_batch(batch_paths)
 
             outputs = model(inputs)
             _, predicted = outputs.max(1)
