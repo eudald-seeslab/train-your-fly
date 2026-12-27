@@ -156,6 +156,11 @@ class Config:
     the thresholds are not trained (``train_neurons = False``; the thresholds are
     then zero). ``train_neurons = True`` implies it."""
     
+    fast_linear: bool = False
+    """Train with FastLinearModel: same results as FullGraphModel, much faster.
+    Only for the linear regime (train_neurons = False, neuron_dropout = 0) with
+    voronoi_criteria = 'R7'."""
+    
     # =========================================================================
     # Biological Parameters
     # =========================================================================
@@ -530,6 +535,10 @@ normalization_scale: 3.0
 # Apply the normalization and the activation at every pass even when the thresholds
 # are not trained (train_neurons: false). train_neurons: true implies it.
 activate_neurons: false
+
+# Train an exact, much cheaper equivalent of the model. Only for train_neurons: false,
+# neuron_dropout: 0 and voronoi_criteria: "R7".
+fast_linear: false
 
 
 # -----------------------------------------------------------------------------

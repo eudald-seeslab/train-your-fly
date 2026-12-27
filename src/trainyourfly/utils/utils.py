@@ -86,7 +86,8 @@ def paths_to_labels(paths, classes):
 
 def select_random_images(all_files, batch_size, already_selected):
     """Select a random batch of files, resetting when most have been used."""
-    available = [f for f in all_files if f not in already_selected]
+    used = set(already_selected)
+    available = [f for f in all_files if f not in used]
 
     if len(available) < batch_size:
         available = list(all_files)
@@ -165,8 +166,10 @@ def save_checkpoint(model_, optimizer_, model_name, config_, epoch=None):
 
     # create 'models' directory if it doesn't exist
     os.makedirs(path_, exist_ok=True)
+    # FastLinearModel saves the checkpoint of the equivalent FullGraphModel
+    state_dict = getattr(model_, "full_state_dict", model_.state_dict)()
     torch.save(
-        {"model": model_.state_dict(), "optimizer": optimizer_.state_dict()},
+        {"model": state_dict, "optimizer": optimizer_.state_dict()},
         os.path.join(path_, model_name),
     )
 
