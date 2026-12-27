@@ -28,9 +28,8 @@ class ImageProcessor:
         voronoi_indices_t: torch.Tensor,
     ) -> torch.Tensor:
         """Full pipeline: resize + /255 scaling + mean channel + Voronoi index."""
-        target_dtype = torch.float16 if self.device.type == "cuda" else torch.float32
-
-        imgs_t = self._prepare_images(imgs_input, dtype=target_dtype, scale=True)
+        # Not float16: the sums over a Voronoi cell would stop growing at 2048
+        imgs_t = self._prepare_images(imgs_input, dtype=torch.float32, scale=True)
 
         B = imgs_t.shape[0]
 
@@ -38,7 +37,7 @@ class ImageProcessor:
         mean_ch = imgs_t.mean(dim=2, keepdim=True)
         imgs_t = torch.cat([imgs_t, mean_ch], dim=2)
 
-        vor_idx = voronoi_indices_t.view(1, -1, 1).expand(B, -1, 1).to(target_dtype)
+        vor_idx = voronoi_indices_t.view(1, -1, 1).expand(B, -1, 1).to(imgs_t.dtype)
 
         return torch.cat([imgs_t, vor_idx], dim=2)
 
