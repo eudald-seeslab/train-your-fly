@@ -102,9 +102,13 @@ cogstim ans --ratios easy --train-num 100 --test-num 40
 
 **2. Spectral channels.** Each photoreceptor reads the colour channel that matches its spectral sensitivity, shifted from the fly's UV-centred range into RGB: R7 reads blue, R8p reads green, R8y reads red, and R1-6 read overall luminance. Mutual inhibition between R7 and R8 can be switched on with `inhibitory_r7_r8`.
 
-**3. Message passing over the connectome.** Neurons are nodes and directed edges carry synapse counts $e_{ji}$. For $K$ steps, each neuron sums the activity of its presynaptic partners, weighted by the synapse count and a learned gain, and applies a nonlinearity:
+**3. Message passing over the connectome.** Neurons are nodes and directed edges carry synapse counts $e_{ji}$. For $K$ steps, each neuron sums the activity of its presynaptic partners, weighted by the synapse count and a learned gain:
 
-$$x_i^{(k)} = \gamma\Big(\sum_{j \to i} x_j^{(k-1)}\, e_{ji}\, \omega_{ji} - \xi_i\Big), \qquad \omega_{ji} = \tanh(\theta_{ji}) \in [-1, 1].$$
+$$x_i^{(k)} = \sum_{j \to i} x_j^{(k-1)}\, e_{ji}\, \omega_{ji}, \qquad \omega_{ji} = \tanh(\theta_{ji}) \in [-1, 1].$$
+
+The $\tanh$ bounds the gains, not the activity. In the default regime (`train_neurons = False`, the one used in the paper) no activation function is applied between steps, so the map from photoreceptors to Kenyon cells is linear, and the whole model is a linear classifier of the photoreceptor activations whose weights are constrained by the wiring. With `train_neurons = True`, the input of each neuron is normalised (`neuron_normalization`), its threshold is subtracted, and an activation function $\gamma$ is applied (`activation_function`, a leaky ReLU by default):
+
+$$x_i^{(k)} = \gamma\Big(\mathrm{norm}\Big(\sum_{j \to i} x_j^{(k-1)}\, e_{ji}\, \omega_{ji}\Big) - |\xi_i|\Big).$$
 
 Neurons keep no state between steps: each step is computed from incoming input alone. Three steps (`NUM_CONNECTOME_PASSES`) are enough for retinal activity to reach the mushroom body.
 

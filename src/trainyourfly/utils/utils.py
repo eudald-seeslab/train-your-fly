@@ -166,8 +166,10 @@ def save_checkpoint(model_, optimizer_, model_name, config_, epoch=None):
 
     # create 'models' directory if it doesn't exist
     os.makedirs(path_, exist_ok=True)
+    # FastLinearModel saves the checkpoint of the equivalent FullGraphModel
+    state_dict = getattr(model_, "full_state_dict", model_.state_dict)()
     torch.save(
-        {"model": model_.state_dict(), "optimizer": optimizer_.state_dict()},
+        {"model": state_dict, "optimizer": optimizer_.state_dict()},
         os.path.join(path_, model_name),
     )
 

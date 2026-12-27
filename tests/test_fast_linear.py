@@ -130,3 +130,14 @@ def test_checkpoints_move_between_models(data_processor):
 def test_unsupported_regimes_are_refused(data_processor, overrides):
     with pytest.raises(ValueError):
         FastLinearModel(data_processor, make_config(**overrides))
+
+
+def test_autocast_does_not_overflow_the_activity(data_processor):
+    config = make_config()
+    _, fast = make_models(data_processor, config)
+    # weights whose product over three passes is far beyond the float16 range
+    fast.edge_weight *= 1e3
+    _, x, _ = batch(data_processor, fast, 0)
+    with torch.autocast("cpu", dtype=torch.float16):
+        out = fast(x)
+    torch.testing.assert_close(out.float(), fast(x), atol=1e-2, rtol=1e-2)

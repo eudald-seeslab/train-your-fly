@@ -176,12 +176,14 @@ class FastLinearModel(nn.Module):
         return x
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        if self.final_layer == "mean":
-            x = (x @ self.input_weights()).unsqueeze(1)
-        else:
-            x = self.propagate(x)
-        # FullGraphModel divides by the norm over the whole batch
-        x = x / x.norm()
+        # Activities reach 1e9: half precision, which autocast picks for ``@``, overflows
+        with torch.autocast(device_type=x.device.type, enabled=False):
+            if self.final_layer == "mean":
+                x = (x @ self.input_weights()).unsqueeze(1)
+            else:
+                x = self.propagate(x)
+            # FullGraphModel divides by the norm over the whole batch
+            x = x / x.norm()
         return self.final_fc(self.decision_making_dropout(x)).squeeze()
 
     # ------------------------------------------------------------------
