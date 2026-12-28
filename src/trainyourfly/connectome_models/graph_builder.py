@@ -174,6 +174,7 @@ class GraphBuilder:
             csv_loader,
             config.filtered_celltypes,
             config.filtered_fraction,
+            rational_cell_types,
         )
 
         connections = cls._load_connections(
@@ -207,7 +208,9 @@ class GraphBuilder:
     # ------------------------------------------------------------------
 
     @staticmethod
-    def _load_neurons(data_dir, csv_loader, filtered_cell_types, filtered_fraction):
+    def _load_neurons(
+        data_dir, csv_loader, filtered_cell_types, filtered_fraction, readout_cell_types=()
+    ):
         df = csv_loader.read_csv(
             os.path.join(data_dir, "classification.csv"),
             usecols=["root_id", "cell_type", "side"],
@@ -218,8 +221,8 @@ class GraphBuilder:
             df = df[~df["cell_type"].isin(filtered_cell_types)]
 
         if filtered_fraction is not None:
-            protected = df[df["cell_type"].isin(["R1-6", "R7", "R8"])]
-            non_protected = df[~df["cell_type"].isin(["R1-6", "R7", "R8"])]
+            is_protected = df["cell_type"].isin(["R1-6", "R7", "R8", *readout_cell_types])
+            protected, non_protected = df[is_protected], df[~is_protected]
             non_protected = non_protected.sample(
                 frac=filtered_fraction, random_state=1714
             )

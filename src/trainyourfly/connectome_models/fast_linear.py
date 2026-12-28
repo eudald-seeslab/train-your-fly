@@ -26,6 +26,8 @@ import torch
 from torch import nn
 
 from trainyourfly.connectome_models.graph_models import Connectome, FullGraphModel
+from trainyourfly.connectome_models.graph_models_helpers import image_norm
+from trainyourfly.connectome_models.mbon_readout import make_mbon_readout
 
 
 def active_edges(
@@ -88,6 +90,7 @@ class FastLinearModel(nn.Module):
         graph_builder = data_processor.graph_builder
         matrix = graph_builder.synaptic_matrix
         self.final_layer = config.final_layer
+        self.readout_normalization = getattr(config, "readout_normalization", "batch")
         self.train_edges = config.train_edges
         self.edge_activation_func = Connectome.get_edge_activation_func(
             config.synaptic_limit, config.refined_synaptic_data
@@ -102,6 +105,7 @@ class FastLinearModel(nn.Module):
             data_processor.num_classes,
             dtype=config.dtype,
         )
+        self.mbon_readout = make_mbon_readout(graph_builder, config)
         self.decision_making_dropout = nn.Dropout(config.decision_dropout)
         self.decision_making_vector = graph_builder.decision_making_vector.cpu()
         readout = torch.nonzero(self.decision_making_vector == 1).squeeze(1)
@@ -178,12 +182,21 @@ class FastLinearModel(nn.Module):
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         # Activities reach 1e9: half precision, which autocast picks for ``@``, overflows
         with torch.autocast(device_type=x.device.type, enabled=False):
-            if self.final_layer == "mean":
-                x = (x @ self.input_weights()).unsqueeze(1)
+            if self.readout_normalization == "image":
+                x = image_norm(self.propagate(x))
+                if self.final_layer == "mean":
+                    x = x.mean(1, keepdim=True)
+                elif self.final_layer == "mbon":
+                    x = self.mbon_readout(x)
             else:
-                x = self.propagate(x)
-            # FullGraphModel divides by the norm over the whole batch
-            x = x / x.norm()
+                if self.final_layer == "mean":
+                    x = (x @ self.input_weights()).unsqueeze(1)
+                else:
+                    x = self.propagate(x)
+                    if self.final_layer == "mbon":
+                        x = self.mbon_readout(x)
+                # FullGraphModel divides by the norm over the whole batch
+                x = x / x.norm()
         return self.final_fc(self.decision_making_dropout(x)).squeeze()
 
     # ------------------------------------------------------------------
@@ -202,6 +215,8 @@ class FastLinearModel(nn.Module):
             gain = self._initial_gain.clone()
             gain[self.used_edges.cpu()] = self.edge_weight_multiplier.detach().cpu()
             state["connectome.edge_weight_multiplier"] = gain
+        if self.mbon_readout is not None and self.mbon_readout.gain is not None:
+            state["mbon_readout.gain"] = self.mbon_readout.gain.detach().cpu()
         return state
 
     def load_full_state_dict(self, state: dict[str, torch.Tensor]) -> None:
@@ -209,6 +224,8 @@ class FastLinearModel(nn.Module):
         with torch.no_grad():
             self.final_fc.weight.copy_(state["final_fc.weight"])
             self.final_fc.bias.copy_(state["final_fc.bias"])
+            if self.mbon_readout is not None and self.mbon_readout.gain is not None:
+                self.mbon_readout.gain.copy_(state["mbon_readout.gain"])
             if self.train_edges:
                 gain = state["connectome.edge_weight_multiplier"].cpu()
                 self._initial_gain = gain.clone()

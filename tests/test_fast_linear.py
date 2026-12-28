@@ -29,6 +29,9 @@ def data_processor():
     vector = torch.zeros(NUM_NODES, dtype=torch.long)
     vector[READOUT] = 1
     builder.decision_making_vector = vector
+    # Half of the neurons are MBONs: some receive connections from the readout neurons
+    builder.cell_type_names = ["MBON01", "MBON09", "other"]
+    builder.node_cell_type = np.where(np.arange(NUM_NODES) % 2 == 0, 2, np.arange(NUM_NODES) // 2 % 2)
     return SimpleNamespace(
         graph_builder=builder,
         num_classes=2,
@@ -52,6 +55,8 @@ def make_config(**overrides):
         decision_dropout=0.0,
         final_layer="mean",
         num_decision_making_neurons=None,
+        mbon_gains="neurons",
+        avoidance_mbon_types=["MBON01"],
     )
     return SimpleNamespace(**{**values, **overrides})
 
@@ -89,6 +94,11 @@ def test_active_edges_on_a_known_graph():
         {"num_decision_making_neurons": 6},
         {"refined_synaptic_data": True},
         {"train_edges": False},
+        {"readout_normalization": "image"},
+        {"readout_normalization": "image", "final_layer": "nn"},
+        {"final_layer": "mbon"},
+        {"readout_normalization": "image", "final_layer": "mbon", "mbon_gains": "edges"},
+        {"readout_normalization": "image", "final_layer": "mbon", "mbon_gains": "none"},
     ],
 )
 def test_training_matches_full_model(data_processor, overrides):
@@ -111,8 +121,37 @@ def test_training_matches_full_model(data_processor, overrides):
         torch.testing.assert_close(gains, fast.edge_weight_multiplier, atol=1e-4, rtol=1e-3)
 
 
-def test_checkpoints_move_between_models(data_processor):
-    config = make_config()
+@pytest.mark.parametrize("final_layer", ["mean", "nn", "mbon"])
+def test_image_normalisation_does_not_look_at_the_batch(data_processor, final_layer):
+    config = make_config(readout_normalization="image", final_layer=final_layer)
+    _, fast = make_models(data_processor, config)
+    _, x, _ = batch(data_processor, fast, 0)
+    one_by_one = torch.stack([fast(image[None]) for image in x])
+    torch.testing.assert_close(fast(x), one_by_one)
+
+
+def test_mbon_readout_on_a_known_graph():
+    from scipy.sparse import coo_matrix
+    from trainyourfly.connectome_models.mbon_readout import MBONReadout
+
+    # Neurons 0 and 1 are read. 2 avoids; 3 and 4 approach; 5 is not an MBON
+    row, col, count = [0, 1, 0, 1, 0], [2, 2, 3, 4, 5], [3, 1, 6, 2, 9]
+    builder = SimpleNamespace(
+        synaptic_matrix=coo_matrix((count, (row, col)), shape=(6, 6)),
+        cell_type_names=["KC", "MBON01", "MBON09"], node_cell_type=np.array([0, 0, 1, 2, 2, 0]),
+    )
+    readout = MBONReadout(builder, np.array([0, 1]), ["MBON01"], "none", dtype=torch.float32, device="cpu")
+    # Approach: 6/8 of its synapses from 0 and 2/8 from 1. Avoidance: 3/4 and 1/4
+    torch.testing.assert_close(readout.readout_weights(), torch.tensor([6 / 8 - 3 / 4, 2 / 8 - 1 / 4]))
+    readout = MBONReadout(builder, np.array([0, 1]), ["MBON01"], "neurons", dtype=torch.float32, device="cpu")
+    with torch.no_grad():
+        readout.gain.copy_(torch.tensor([-100.0, 100.0, 100.0]))  # avoidance is silenced
+    torch.testing.assert_close(readout(torch.tensor([[1.0, 2.0]])), torch.tensor([[6 / 8 + 2 * 2 / 8]]))
+
+
+@pytest.mark.parametrize("final_layer", ["mean", "mbon"])
+def test_checkpoints_move_between_models(data_processor, final_layer):
+    config = make_config(final_layer=final_layer)
     full, fast = make_models(data_processor, config)
     torch.manual_seed(9)
     other_full, other_fast = FullGraphModel(data_processor, config), FastLinearModel(
