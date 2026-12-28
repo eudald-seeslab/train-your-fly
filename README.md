@@ -166,6 +166,7 @@ The options that change the model. See the generated `config.yaml` for the full 
 | `NUM_CONNECTOME_PASSES` | `3` | Message-passing steps |
 | `train_edges` / `train_neurons` | `True` / `False` | Learn synaptic gains / neuronal thresholds |
 | `activate_neurons` | `False` | Normalise and activate at every pass even without trained thresholds (`train_neurons` implies it) |
+| `readout_normalization` | `"batch"` | Normalisation of the readout neurons before the final layer when the thresholds are not trained: `batch` divides by the norm over the whole batch, so the output of an image depends on the others in it; `image` divides those of each image by their mean absolute activity |
 | `neuron_normalization` / `normalization_scale` | `"min_max"` / `3.0` | Normalisation of the neurons' input before the activation: `min_max`, `log1p`, or `mean` (each brain's input divided by `normalization_scale` times its mean absolute value) |
 | `fast_linear` | `False` | Train an exact, much cheaper equivalent of the model. Needs `train_neurons = False`, `activate_neurons = False`, `neuron_dropout = 0` and `voronoi_criteria = "R7"` |
 | `synaptic_limit` | `True` | Bound the gains with `tanh` (a sigmoid with signed data) |
@@ -174,7 +175,8 @@ The options that change the model. See the generated `config.yaml` for the full 
 | `eye` | `"right"` | Which eye's photoreceptors seed the tessellation |
 | `voronoi_criteria` | `"R7"` | Seed cells at R7 terminals, or `"all"` for random seeds regenerated every batch |
 | `rational_cell_types` | three Kenyon-cell types | Readout populations |
-| `final_layer` | `"mean"` | Average the readout population, or `"nn"` for one weight per readout neuron |
+| `final_layer` | `"mean"` | Average the readout population, `"nn"` for one weight per readout neuron, or `"mbon"` to read them through their real connections to the mushroom body output neurons (approach minus avoidance) |
+| `mbon_gains` / `avoidance_mbon_types` | `"neurons"` / `MBON01`–`MBON07` | With `final_layer = "mbon"`: the gains that are trained (`edges`, `neurons` or `none`), and the output neurons that drive avoidance (the glutamatergic ones; the others drive approach) |
 | `num_decision_making_neurons` | `None` | Read out from a random subset of that size |
 | `filtered_celltypes` / `filtered_fraction` | `[]` / `None` | Drop cell types, or keep only this fraction of non-protected neurons (`None` keeps all) |
 | `neuron_dropout` / `decision_dropout` | `0` / `0` | Dropout on synaptic messages / on the readout |

@@ -192,3 +192,12 @@ def test_to_torch_sparse_csr_propagates_like_connectome():
     assert torch.allclose(propagated, W @ x)
     # Node 2 receives from nodes 0 (5 synapses) and 1 (3 synapses)
     assert propagated[2].item() == pytest.approx(5 * 1.0 + 3 * 10.0)
+
+
+def test_filtered_fraction_keeps_photoreceptors_and_readout(binocular_data_dir):
+    neurons = GraphBuilder._load_neurons(
+        binocular_data_dir, CSVLoader(use_cache=False), [], 0.0, ["KCapbp-m"]
+    )
+    everyone = GraphBuilder._load_neurons(binocular_data_dir, CSVLoader(use_cache=False), [], None)
+    protected = ["R1-6", "R7", "R8", "KCapbp-m"]
+    assert set(neurons["root_id"]) == set(everyone.loc[everyone["cell_type"].isin(protected), "root_id"])

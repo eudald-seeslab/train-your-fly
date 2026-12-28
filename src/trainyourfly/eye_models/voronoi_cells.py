@@ -114,21 +114,9 @@ class VoronoiCells:
     def _plot_voronoi_cells(
         self, ax, show_points=False, line_color="orange", line_width=1
     ):
-        """Plot the Voronoi diagram, flipping the y-coordinate so that it
-        matches the coordinate system used for both the underlying image
-        (drawn with ``imshow`` and the default *origin='upper'*) and the
-        neuron scatter plot, where the y-axis is already inverted
-        Note that we create a *temporary* Voronoi instance whose centres have their
-        y-coordinate flipped.  This way we do **not** touch
-        ``self.voronoi`` (which is also used for KD-Tree queries etc.) and
-        we avoid having to change the rest of the pipeline.
-        """
+        """Plot the Voronoi diagram. A large ``y`` is at the top, like the first row of the image."""
 
-        # Flip the points vertically so that they align with the neuron positions
-        flipped_centres = self.centers.copy()
-        flipped_centres[:, 1] = self.pixel_num - 1 - flipped_centres[:, 1]
-
-        plot_voronoi = Voronoi(flipped_centres)
+        plot_voronoi = Voronoi(self.centers)
 
         voronoi_plot_2d(
             plot_voronoi,
@@ -176,8 +164,6 @@ class VoronoiCells:
 
         self._plot_voronoi_cells(ax, line_color=voronoi_color, line_width=voronoi_width)
 
-        plot_data["y_axis"] = self.pixel_num - 1 - plot_data["y_axis"]
-
         # Plot neurons with improved visibility
         for cell_type, color in self.color_map.items():
             points = plot_data[plot_data["cell_type"] == cell_type]
@@ -223,7 +209,7 @@ class VoronoiCells:
 
         ax.set_facecolor("black")
 
-        # Draw the Voronoi skeleton (with y-flip)
+        # Draw the Voronoi skeleton
         self._plot_voronoi_cells(ax, line_color=voronoi_color, line_width=volonoi_width)
 
         rgb_values = (
@@ -241,30 +227,19 @@ class VoronoiCells:
         rgb_values["g"] = self.get_colour_average(rgb_values, "g")
         rgb_values["r"] = self.get_colour_average(rgb_values, "r")
 
-        # Build a *painting* Voronoi object whose geometry is flipped the
-        # same way as in ``_plot_voronoi_cells`` so that filled polygons
-        # coincide with the boundaries that were just drawn.
-        flipped_centres = self.centers.copy()
-        flipped_centres[:, 1] = self.pixel_num - 1 - flipped_centres[:, 1]
-        plot_voronoi = Voronoi(flipped_centres)
-
-        # Fill Voronoi regions: get colour from the *original* region index
-        # (used to build ``rgb_values``) but draw the polygon determined by
-        # the *flipped* geometry so that everything aligns.
         for i in range(len(self.centers)):
-            region_orig = self.voronoi.point_region[i]
-            region_flip = plot_voronoi.point_region[i]
+            point_region = self.voronoi.point_region[i]
 
-            # Skip if the original region did not get an activation entry
-            if region_orig not in rgb_values.index:
+            # Skip if the region did not get an activation entry
+            if point_region not in rgb_values.index:
                 continue
 
-            region = plot_voronoi.regions[region_flip]
+            region = self.voronoi.regions[point_region]
             if -1 in region:
                 continue  # skip infinite regions
 
-            polygon = [plot_voronoi.vertices[v] for v in region]
-            color = rgb_values.loc[region_orig, ["r", "g", "b"]]
+            polygon = [self.voronoi.vertices[v] for v in region]
+            color = rgb_values.loc[point_region, ["r", "g", "b"]]
             ax.fill(*zip(*polygon), color=color)
 
         self.clip_image(ax)

@@ -69,7 +69,6 @@ class FlyPlotter:
         plot_data["color"] = plot_data["cell_type"].apply(lambda x: color_map[x])
 
         self._plot_voronoi_skeleton(ax, voronoi_color, voronoi_width)
-        plot_data["y_axis"] = vc.pixel_num - 1 - plot_data["y_axis"]
         for cell_type, color in color_map.items():
             points = plot_data[plot_data["cell_type"] == cell_type]
             ax.scatter(
@@ -124,8 +123,7 @@ class FlyPlotter:
 
     def _plot_voronoi_skeleton(self, ax, line_color, line_width):
         vc = self.voronoi_cells
-        centres = vc.centers.copy()
-        centres[:, 1] = vc.pixel_num - 1 - centres[:, 1]
+        centres = vc.centers
         from scipy.spatial import Voronoi, voronoi_plot_2d
 
         plot_voronoi = Voronoi(centres)
@@ -142,9 +140,8 @@ class FlyPlotter:
 
     def _plot_input_image(self, image, ax):
         vc = self.voronoi_cells
-        # Use origin='lower' so that the image coordinate system matches the
-        # one used for the Voronoi geometry (y increases upwards).
-        ax.imshow(image, extent=[0, vc.pixel_num, 0, vc.pixel_num], origin="lower")
+        # The first row of the image is at the top, like the cells with a large y
+        ax.imshow(image, extent=[0, vc.pixel_num, 0, vc.pixel_num])
         ax.set_xticks([])
         ax.set_yticks([])
 
@@ -167,8 +164,7 @@ class FlyPlotter:
         rgb_values["b"] = (rgb_values["b"] + rgb_values["mean"]) / 2
         rgb_values["g"] = (rgb_values["g"] + rgb_values["mean"]) / 2
         rgb_values["r"] = (rgb_values["r"] + rgb_values["mean"]) / 2
-        centres = vc.centers.copy()
-        centres[:, 1] = vc.pixel_num - 1 - centres[:, 1]
+        centres = vc.centers
         from scipy.spatial import Voronoi
 
         plot_voronoi = Voronoi(centres)

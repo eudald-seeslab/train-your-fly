@@ -24,6 +24,15 @@ def mean_norm(x, scale=1.0):
     return x / (scale * x.abs().mean(dim=1, keepdim=True)).clamp_min(1e-30)
 
 
+def image_norm(x):
+    """Divide the readout neurons of every image (row) by their mean absolute activity.
+
+    What the model says about an image does not depend on the other images of the batch.
+    """
+    dims = tuple(range(1, x.dim()))
+    return x / x.abs().mean(dim=dims, keepdim=True).clamp_min(1e-30)
+
+
 def log_norm(x):
     # Note that we first set negative values to 0 to avoid log(0), but
     # this is not a problem since these weights would be filtered

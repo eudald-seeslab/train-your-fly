@@ -131,8 +131,18 @@ class Config:
     """Which neurons to include: 'all' or 'selected'."""
     
     final_layer: str = "mean"
-    """Final aggregation method: 'mean' or 'nn' (neural network layer)."""
-    
+    """How the readout neurons give the answer: 'mean' (their average), 'nn' (a free
+    weight per neuron and class) or 'mbon' (through their real connections to the mushroom
+    body output neurons: approach minus avoidance, see ``mbon_readout.MBONReadout``)."""
+
+    mbon_gains: str = "neurons"
+    """With ``final_layer = 'mbon'``, the gains that are trained, between 0 and 1: one per
+    connection ('edges'), one per output neuron ('neurons') or none ('none')."""
+
+    avoidance_mbon_types: list = field(default_factory=lambda: [f"MBON0{i}" for i in range(1, 8)])
+    """With ``final_layer = 'mbon'``, the output neurons that drive avoidance: by default the
+    glutamatergic types (Aso et al. 2014). The other MBONs drive approach."""
+
     num_decision_making_neurons: Optional[int] = None
     """Number of neurons for final decision. None uses all decision neurons."""
     
@@ -150,6 +160,12 @@ class Config:
     """With ``neuron_normalization = 'mean'``: the mean absolute input of a brain's
     neurons is ``1 / normalization_scale`` before the activation function. Larger
     values keep more neurons in the linear range of a saturating activation."""
+
+    readout_normalization: str = "batch"
+    """Normalization of the readout neurons before the final layer, when the thresholds
+    are not trained: 'batch' divides by the norm over the whole batch, so the output of an
+    image depends on the others; 'image' divides the readout neurons of each image by
+    their mean absolute activity."""
 
     activate_neurons: bool = False
     """Apply the normalization and the activation function at every pass even when
@@ -518,7 +534,12 @@ train_neurons: false
 neurons: "all"  # "all" or "selected"
 
 # Method to aggregate decision neuron outputs for final classification
-final_layer: "mean"  # "mean" or "nn"
+final_layer: "mean"  # "mean", "nn" or "mbon" (through the mushroom body output neurons)
+
+# With final_layer "mbon": trained gains per connection ("edges"), per output neuron
+# ("neurons") or "none"; and the output neurons that drive avoidance (the others, approach)
+mbon_gains: "neurons"
+avoidance_mbon_types: ["MBON01", "MBON02", "MBON03", "MBON04", "MBON05", "MBON06", "MBON07"]
 
 # Limit the number of decision neurons (null = use all)
 num_decision_making_neurons: null
@@ -531,6 +552,10 @@ activation_function: "leaky_relu"  # leaky_relu, relu, tanh, sigmoid
 # value, which keeps the activity stationary from pass to pass.
 neuron_normalization: "min_max"  # min_max, log1p, mean
 normalization_scale: 3.0
+
+# Normalization of the readout neurons before the final layer, when the thresholds are
+# not trained: over the whole "batch", or in each "image" on its own.
+readout_normalization: "batch"  # batch, image
 
 # Apply the normalization and the activation at every pass even when the thresholds
 # are not trained (train_neurons: false). train_neurons: true implies it.
