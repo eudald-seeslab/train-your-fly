@@ -155,3 +155,34 @@ def test_population_needs_csr_and_an_activation_for_thresholds():
         PopulationConnectome(W.to_dense(), 3)
     with pytest.raises(ValueError, match="activation"):
         PopulationConnectome(W, 3, threshold=torch.zeros(NUM_NODES))
+
+
+@pytest.mark.parametrize(
+    "regime, sliced",
+    [
+        (dict(lambda_func=None), 3),
+        (dict(lambda_func=torch.tanh, neuron_normalization="mean"), 3),
+        (dict(lambda_func=torch.tanh, neuron_normalization="min_max"), 1),
+        (dict(lambda_func=torch.sigmoid, neuron_normalization="mean"), 1),
+        (dict(lambda_func=torch.tanh, neuron_normalization="mean", threshold=torch.full((60,), 0.1)), 1),
+    ],
+)
+def test_skipping_silent_edges_does_not_change_the_result(regime, sliced):
+    gen = torch.Generator().manual_seed(7)
+    # Sparse enough for part of the edges to be silent even in the third pass.
+    weight = torch.randn(60, 60, generator=gen) * (torch.rand(60, 60, generator=gen) < 0.06)
+    weight = weight.to_sparse_csr()
+    inputs = torch.tensor([3, 8, 20])
+    full = PopulationConnectome(weight, 3, **regime)
+    fast = PopulationConnectome(weight, 3, input_nodes=inputs, **regime)
+    assert fast._sliced_passes == sliced
+    assert fast.weight_1.values().numel() < weight.values().numel()
+
+    x = torch.zeros(60, BATCH)
+    x[inputs] = torch.rand(3, BATCH, generator=gen)
+    pre, post = torch.rand(60, BATCH, generator=gen), torch.rand(60, BATCH, generator=gen)
+    assert torch.allclose(fast(x, pre, post), full(x, pre, post), rtol=1e-5, atol=1e-6)
+
+    # Activity where no input was announced: nothing may be skipped.
+    x[40] = 1.0
+    assert torch.equal(fast(x, pre, post), full(x, pre, post))
